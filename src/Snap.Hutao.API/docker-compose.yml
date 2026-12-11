@@ -1,0 +1,19 @@
+version: '3.8'
+
+services:
+  api-server:
+    build:
+      context: .
+      dockerfile: Snap.Hutao.API/Dockerfile
+      target: final
+    image: api-server:latest
+    ports:
+      - "5077:80"
+    extra_hosts:
+      - "host.docker.internal:172.17.0.1"
+      - "host.docker.nginx:172.18.0.1"
+      - "host.docker.gateway:host-gateway"
+    container_name: API-Server
+    env_file:
+      - .env
+    restart: unless-stopped
