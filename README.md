@@ -81,7 +81,7 @@ docker run -d -p 5077:80 --env-file .env snap-hutao-api
 | `GET /client/{fileName}.json` | 客户端特征文件 |
 | `GET /wallpaper/{hoyoplay,bing,today}` | 壁纸 |
 | `GET /enka/{uid}` | Enka 数据代理 |
-| `GET /mgnt/am-i-banned` | 封禁状态查询 |
+| `GET /mgnt/am-i-banned` | 封禁状态查询（兼容新旧 UID 标识符） |
 | `GET /ip`、`GET /ips` | 请求 IP 信息 |
 
 ## 静态资源分发

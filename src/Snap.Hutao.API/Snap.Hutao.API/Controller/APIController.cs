@@ -8,6 +8,7 @@ using Snap.Hutao.API.Model.Response;
 using Snap.Hutao.API.Model.Static;
 using Snap.Hutao.API.Option;
 using Swashbuckle.AspNetCore.Annotations;
+using System.Buffers.Binary;
 
 namespace Snap.Hutao.API.Controller;
 
@@ -213,22 +214,38 @@ public class APIController : ControllerBase
     }
 
     [HttpGet("mgnt/am-i-banned")]
+    [SwaggerOperation(
+        Summary = "Checks whether the current game UID is banned",
+        Description = """
+            Returns the ban state for the UID encoded in the x-hutao-island-identifier header.
+
+            Request fields:
+            - x-hutao-island-identifier: base64 of the client-generated UID identifier.
+              Both the legacy UTF-16 encoding and the newer transformed encoding are accepted.
+
+            Response data fields:
+            - retcode: 0 when the UID is not banned; BannedUid when it is.
+            - message: the ban reason when the UID is banned.
+
+            Caller notes:
+            - The header must be present and decode to a 9-digit or longer game UID.
+            - The result reflects the current database state, so do not cache it long-term.
+            """)]
     public IActionResult CheckIfBanned()
     {
-        if (HttpContext.Request.Headers.TryGetValue("x-hutao-island-identifier", out var base64UID))
+        if (!HttpContext.Request.Headers.TryGetValue("x-hutao-island-identifier", out var identifier)
+            || !TryDecodeIslandIdentifier(identifier.ToString(), out string uid))
         {
-            byte[] uid = Convert.FromBase64String(base64UID.ToString());
-            string strUid = Encoding.Unicode.GetString(uid);
-            List<UnlockerBanned> unlockerBanneds = appDbContext.UnlockerBanned.Where(x => x.Uid == strUid).ToList();
-            if (unlockerBanneds.Count >= 1)
-            {
-                return Response<object>.Fail(ReturnCode.BannedUid, unlockerBanneds.First().Reason);
-            }
-
-            return Response<object>.Success("OK");
+            return Response<object>.Fail(ReturnCode.InvalidUploadData, "Invalid UID");
         }
 
-        return Response<object>.Fail(ReturnCode.InvalidUploadData, "Invaild UID");
+        UnlockerBanned? banned = appDbContext.UnlockerBanned.FirstOrDefault(item => item.Uid == uid);
+        if (banned is not null)
+        {
+            return Response<object>.Fail(ReturnCode.BannedUid, banned.Reason);
+        }
+
+        return Response<object>.Success("OK");
     }
 
     [HttpGet("ip")]
@@ -279,6 +296,57 @@ public class APIController : ControllerBase
         string? ipAddress = HttpContext.Connection.RemoteIpAddress?.ToString();
 
         return ipAddress ?? "Unknown";
+    }
+
+    private static bool TryDecodeIslandIdentifier(string identifier, out string uid)
+    {
+        uid = string.Empty;
+
+        byte[] data;
+        try
+        {
+            data = Convert.FromBase64String(identifier);
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+
+        // Legacy clients send the UID as raw UTF-16LE code units.
+        string legacy = Encoding.Unicode.GetString(data);
+        if (IsGameUid(legacy))
+        {
+            uid = legacy;
+            return true;
+        }
+
+        // New clients XOR every UTF-16 code unit with a key whose low byte is fixed to 0x9B,
+        // then rotate the result right by 12 bits. Game UIDs are ASCII digits, so the
+        // unknown high byte of the key cancels out and only the low byte needs restoring.
+        if (data.Length is >= 18 and <= 64 && data.Length % 2 is 0)
+        {
+            Span<char> chars = stackalloc char[data.Length / 2];
+            for (int i = 0; i < chars.Length; i++)
+            {
+                ushort value = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(i * 2, 2));
+                ushort rotated = (ushort)((value << 12) | (value >> 4));
+                chars[i] = (char)((rotated & 0xFF) ^ 0x9B);
+            }
+
+            string transformed = new(chars);
+            if (IsGameUid(transformed))
+            {
+                uid = transformed;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsGameUid(string value)
+    {
+        return value.Length >= 9 && value.All(char.IsAsciiDigit);
     }
 
     private static bool IsHighQuality(string value)
